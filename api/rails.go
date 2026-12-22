@@ -38,8 +38,9 @@ var (
 	ErrDestinationNotReady = errors.New("api: the destination cannot receive this payment")
 )
 
-// CeilingError says which ceiling a payment ran into, in terms a reply can use.
-type CeilingError struct {
+// CeilingExceededError reports that creating a proposal would push a
+// workspace's daily spend over the ceiling the workspace set.
+type CeilingExceededError struct {
 	// Scope is "workspace" or "deployment": who set the limit, and so who can
 	// change it.
 	Scope string
@@ -50,11 +51,9 @@ type CeilingError struct {
 	Limit, Asked money.Stroops
 }
 
-func (e *CeilingError) Error() string {
-	return fmt.Sprintf("api: %s %s ceiling is %s, this would make %s", e.Scope, e.Window, e.Limit, e.Asked)
+func (e *CeilingExceededError) Error() string {
+	return fmt.Sprintf("api: workspace daily ceiling %s would be exceeded (this would make %s)", e.Limit.Display(), e.Asked.Display())
 }
-
-func (e *CeilingError) Unwrap() error { return ErrOverCeiling }
 
 // DestinationError says why a destination cannot be paid.
 type DestinationError struct {
@@ -109,43 +108,49 @@ func (s *Service) writable() error {
 // service when a workspace with no ceiling of its own proposes something
 // absurd.
 //
-// The daily sums are read and compared without a lock, so two proposals racing
-// each other can together exceed a daily ceiling by one payment. That is
-// accepted: every proposal still needs its signatures, and the alternative is
-// serialising every proposal in the deployment behind one row.
-func (s *Service) checkSpend(ctx context.Context, org ledger.OrgID, amount money.Stroops) error {
+// The workspace daily ceiling is enforced exactly under a per-workspace lock in
+// CreateProposal. The deployment-wide ceiling is still read and compared without
+// a lock, so two proposals racing each other can together exceed the deployment
+// ceiling by one payment. That is accepted: every proposal still needs its
+// signatures, and the alternative is serialising every proposal in the
+// deployment behind one row.
+//
+// The returned daily ceiling is the workspace's own limit set via /limits.
+func (s *Service) checkSpend(ctx context.Context, org ledger.OrgID, amount money.Stroops) (money.Stroops, error) {
 	policy, err := s.store.SpendPolicyOf(ctx, org)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	if limit := policy.PerPayment; limit > 0 && amount > limit {
-		return &CeilingError{Scope: "workspace", Window: "payment", Limit: limit, Asked: amount}
+		return 0, &CeilingExceededError{Scope: "workspace", Window: "payment", Limit: limit, Asked: amount}
 	}
 	if limit := s.cfg.MaxPayment; limit > 0 && amount > limit {
-		return &CeilingError{Scope: "deployment", Window: "payment", Limit: limit, Asked: amount}
+		return 0, &CeilingExceededError{Scope: "deployment", Window: "payment", Limit: limit, Asked: amount}
 	}
 
 	since := time.Now().Add(-24 * time.Hour)
 	if limit := policy.Daily; limit > 0 {
 		so, err := s.store.ProposedSince(ctx, org, since)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if so+amount > limit {
-			return &CeilingError{Scope: "workspace", Window: "day", Limit: limit, Asked: so + amount}
+			return 0, &CeilingExceededError{Scope: "workspace", Window: "day", Limit: limit, Asked: so + amount}
 		}
+		return limit, nil
 	}
 	if limit := s.cfg.MaxDaily; limit > 0 {
 		so, err := s.store.ProposedSince(ctx, 0, since)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if so+amount > limit {
-			return &CeilingError{Scope: "deployment", Window: "day", Limit: limit, Asked: so + amount}
+			return 0, &CeilingExceededError{Scope: "deployment", Window: "day", Limit: limit, Asked: so + amount}
 		}
+		return 0, nil
 	}
-	return nil
+	return 0, nil
 }
 
 // preflight checks that a destination can receive the configured asset, before

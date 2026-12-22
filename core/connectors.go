@@ -498,7 +498,7 @@ func (s *Service) propose(ctx context.Context, r *request) error {
 	}
 
 	view, draft, err := s.sender.ProposeDraft(ctx, r.scope, id, treasury.ID, r.member.ID)
-	var over *api.CeilingError
+	var over *api.CeilingExceededError
 	var notReady *api.DestinationError
 	switch {
 	case errors.Is(err, store.ErrNoDraft):

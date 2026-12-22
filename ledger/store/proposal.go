@@ -49,6 +49,17 @@ var (
 	ErrProposalClosed = errors.New("store: this proposal is no longer open")
 )
 
+// CeilingExceededError reports that creating a proposal would push a
+// workspace's daily spend over the ceiling the workspace set.
+type CeilingExceededError struct {
+	Limit money.Stroops
+	Asked money.Stroops
+}
+
+func (e *CeilingExceededError) Error() string {
+	return fmt.Sprintf("store: workspace daily ceiling %s would be exceeded (this would make %s)", e.Limit.Display(), e.Asked.Display())
+}
+
 // ProposalID identifies a proposal.
 type ProposalID int64
 
@@ -106,6 +117,11 @@ type CreateProposalParams struct {
 	// never from what somebody typed.
 	Amount money.Stroops
 
+	// Ceiling is the workspace's own daily ceiling for this proposal. When the
+	// new amount would push past it, CreateProposal refuses with a typed error
+	// that becomes the chat reply "more than X in one proposal".
+	Ceiling money.Stroops
+
 	CreatedBy MemberID
 	ExpiresAt time.Time
 }
@@ -136,6 +152,14 @@ func (s *Store) CreateProposal(ctx context.Context, p CreateProposalParams) (Pro
 	}
 	defer tx.Rollback(ctx)
 
+	// A lock per workspace serialises the daily-ceiling re-check below with
+	// any other proposal from the same workspace. Transaction-scoped, like
+	// AllowConnectorCall: it releases when the transaction does.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`,
+		int32(int64(p.Org)), fmt.Sprintf("%d", int64(p.Org))); err != nil {
+		return Proposal{}, fmt.Errorf("store: lock workspace %d: %w", p.Org, err)
+	}
+
 	// A proposal whose window has passed still holds the treasury's one open
 	// slot until something closes it. The sweep does that on a timer, and a
 	// timer is not something to stake the slot on: a process that was asleep,
@@ -145,6 +169,27 @@ func (s *Store) CreateProposal(ctx context.Context, p CreateProposalParams) (Pro
 	if _, err := tx.Exec(ctx, expireSQL+` AND treasury_id = $1 AND org_id = $2`+expireEventsSQL,
 		int64(p.Treasury), int64(p.Org)); err != nil {
 		return Proposal{}, fmt.Errorf("store: expire the stale proposal: %w", err)
+	}
+
+	// The daily ceiling is re-checked under the lock: sum what this
+	// workspace's proposals have moved over the last 24 hours and refuse if
+	// the new amount would push past the ceiling the workspace set.
+	if p.Ceiling > 0 {
+		var so int64
+		err := tx.QueryRow(ctx, `
+			SELECT COALESCE(sum(amount_stroops), 0)::bigint FROM proposals
+			 WHERE org_id = $1 AND created_at > $2
+			   AND status IN ('open', 'executed')`,
+			int64(p.Org), time.Now().Add(-24*time.Hour)).Scan(&so)
+		if err != nil {
+			return Proposal{}, fmt.Errorf("store: sum proposals for ceiling: %w", err)
+		}
+		if so+int64(p.Amount) > int64(p.Ceiling) {
+			return Proposal{}, &CeilingExceededError{
+				Limit: p.Ceiling,
+				Asked: money.Stroops(so + int64(p.Amount)),
+			}
+		}
 	}
 
 	out, err := scanProposal(tx.QueryRow(ctx, `

@@ -292,7 +292,8 @@ func (s *Service) proposeBatch(
 	}
 	// The whole batch is one proposal, so it is the total that meets the
 	// ceilings — a payroll split into rows is not a way under one.
-	if err := s.checkSpend(ctx, scope.Org, batch.Total); err != nil {
+	ceiling, err := s.checkSpend(ctx, scope.Org, batch.Total)
+	if err != nil {
 		return nil, err
 	}
 	for _, row := range batch.Rows {
@@ -380,10 +381,15 @@ func (s *Service) proposeBatch(
 		Description: canonical,
 		Digest:      digest[:],
 		Amount:      batch.Total,
+		Ceiling:     ceiling,
 		CreatedBy:   createdBy,
 		ExpiresAt:   time.Unix(tx.Timebounds().MaxTime, 0).UTC(),
 	})
 	if err != nil {
+		var over *store.CeilingExceededError
+		if errors.As(err, &over) {
+			return nil, &CeilingExceededError{Scope: "workspace", Window: "day", Limit: over.Limit, Asked: over.Asked}
+		}
 		return nil, err
 	}
 	return s.viewOf(ctx, scope, proposal, treasury, tx, described.Description)
