@@ -84,7 +84,7 @@ func (s *Service) pay(ctx context.Context, r *request) error {
 		Memo:        memo,
 		CreatedBy:   r.member.ID,
 	})
-	var over *api.CeilingExceededError
+	var over *api.CeilingError
 	var notReady *api.DestinationError
 	switch {
 	case errors.As(err, &over):
@@ -148,7 +148,7 @@ func (s *Service) pay(ctx context.Context, r *request) error {
 }
 
 // overCeilingReply says which limit a proposal ran into and who can change it.
-func overCeilingReply(e *api.CeilingExceededError) string {
+func overCeilingReply(e *api.CeilingError) string {
 	what := fmt.Sprintf("more than %s in one proposal", e.Limit.Display())
 	if e.Window == "day" {
 		what = fmt.Sprintf("more than %s in 24 hours (this would make %s)", e.Limit.Display(), e.Asked.Display())

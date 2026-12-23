@@ -236,7 +236,7 @@ func (s *Service) proposalRefusal(
 	ctx context.Context, r *request, treasury store.Treasury, err error,
 ) (reply string, handled bool, failed error) {
 	var refusal *api.RefusalError
-	var over *api.CeilingExceededError
+	var over *api.CeilingError
 	var moved *api.MarketMovedError
 	switch {
 	case err == nil:

@@ -122,7 +122,7 @@ func TestAProposalThatCouldNotLandIsNotPutToSigners(t *testing.T) {
 		"still holds some": {"untrust", "EURC", &api.RefusalError{Reason: "the treasury still holds 3.00 EURC"}, "still holds 3.00"},
 		"no order book":    {"swap", "100 XLM to USDC", settlement.ErrNoPath, "Nobody on this network is offering"},
 		"no trustline":     {"swap", "100 XLM to EURC:GISSUER min:5", &api.RefusalError{Reason: "the treasury has no trustline for EURC:GISSUER"}, "no trustline"},
-		"over a ceiling":   {"swap", "9000 USDC to XLM min:1", &api.CeilingExceededError{Limit: money.MustParse("100")}, "/limits"},
+		"over a ceiling":   {"swap", "9000 USDC to XLM min:1", &api.CeilingError{Scope: "workspace", Limit: money.MustParse("100")}, "/limits"},
 		"market below the floor": {
 			"swap", "100 XLM to USDC min:50",
 			&api.MarketMovedError{Now: money.MustParse("12"), Minimum: money.MustParse("50"), Asset: "USDC"},

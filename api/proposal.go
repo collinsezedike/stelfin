@@ -218,13 +218,6 @@ func (s *Service) openProposalWithMemo(
 		return nil, fmt.Errorf("api: encode proposal: %w", err)
 	}
 
-	// The workspace's own daily ceiling, if it set one, is passed to
-	// CreateProposal so the store's re-check under the lock has the limit.
-	policy, err := s.store.SpendPolicyOf(ctx, scope.Org)
-	if err != nil {
-		return nil, err
-	}
-
 	proposal, err := s.store.CreateProposal(ctx, store.CreateProposalParams{
 		Org:      scope.Org,
 		Treasury: treasury.ID,
@@ -237,16 +230,11 @@ func (s *Service) openProposalWithMemo(
 		Description: canonical,
 		Digest:      digest[:],
 		Amount:      amount,
-		Ceiling:     policy.Daily,
 		CreatedBy:   by,
 		ExpiresAt:   time.Unix(tx.Timebounds().MaxTime, 0).UTC(),
 	})
 	if err != nil {
-		var over *store.CeilingExceededError
-		if errors.As(err, &over) {
-			return nil, &CeilingExceededError{Scope: "workspace", Window: "day", Limit: over.Limit, Asked: over.Asked}
-		}
-		return nil, err
+		return nil, ceilingRefusal(err)
 	}
 
 	return s.viewOf(ctx, scope, proposal, treasury, tx, description)
