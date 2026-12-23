@@ -2,8 +2,6 @@ package discord
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -13,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,6 +66,14 @@ type stubAPI struct {
 	mu     sync.Mutex
 	calls  []recordedCall
 	status map[string]int
+	once   []stubbedResponse // answers given once each, in order, first
+}
+
+// stubbedResponse is one answer the stub gives.
+type stubbedResponse struct {
+	status int
+	body   string
+	header map[string]string
 }
 
 type recordedCall struct {
@@ -90,13 +98,20 @@ func newStubAPI(t *testing.T) *stubAPI {
 		if code == 0 {
 			code = s.status["*"]
 		}
+		answer := stubbedResponse{status: code, body: `{}`}
+		if len(s.once) > 0 {
+			answer, s.once = s.once[0], s.once[1:]
+		}
 		s.mu.Unlock()
 
-		if code == 0 {
-			code = http.StatusOK
+		if answer.status == 0 {
+			answer.status = http.StatusOK
 		}
-		w.WriteHeader(code)
-		_, _ = io.WriteString(w, `{}`)
+		for k, v := range answer.header {
+			w.Header().Set(k, v)
+		}
+		w.WriteHeader(answer.status)
+		_, _ = io.WriteString(w, answer.body)
 	}))
 	t.Cleanup(s.server.Close)
 	return s
@@ -106,6 +121,14 @@ func (s *stubAPI) failAll(code int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.status["*"] = code
+}
+
+// answerOnce queues an answer for the next call, whatever it is. Queued answers
+// are given in order, one call each, before the standing behaviour.
+func (s *stubAPI) answerOnce(r stubbedResponse) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.once = append(s.once, r)
 }
 
 func (s *stubAPI) recorded() []recordedCall {
@@ -796,22 +819,20 @@ func TestSendSplitsAReplyTooLongForOneMessage(t *testing.T) {
 	}
 }
 
-
-
 func TestParseDiscordFixtures(t *testing.T) {
 	type want struct {
-		name        string
-		msgCount    int
-		dedupeID    string
-		command     string
-		args        string
-		userID      string
-		handle      string
-		spaceID     string
-		threadID    string
-		isDM        bool
-		options     map[string]string
-		roles       []string
+		name         string
+		msgCount     int
+		dedupeID     string
+		command      string
+		args         string
+		userID       string
+		handle       string
+		spaceID      string
+		threadID     string
+		isDM         bool
+		options      map[string]string
+		roles        []string
 		isSpaceAdmin bool
 	}
 	cases := []want{
@@ -821,63 +842,63 @@ func TestParseDiscordFixtures(t *testing.T) {
 			dedupeID: "discord:000000000000000000",
 		},
 		{
-			name:        "02-guild-command-string.json",
-			msgCount:    1,
-			dedupeID:    "discord:100000000000000001",
-			command:     "send",
-			args:        "",
-			userID:      "420000000000000000",
-			handle:      "ada",
-			spaceID:     "111111111111111111",
-			threadID:    "222222222222222222",
-			isDM:        false,
-			options:     map[string]string{"amount": "100", "token": "USDC"},
-			roles:       []string{"400000000000000001"},
+			name:         "02-guild-command-string.json",
+			msgCount:     1,
+			dedupeID:     "discord:100000000000000001",
+			command:      "send",
+			args:         "",
+			userID:       "420000000000000000",
+			handle:       "ada",
+			spaceID:      "111111111111111111",
+			threadID:     "222222222222222222",
+			isDM:         false,
+			options:      map[string]string{"amount": "100", "token": "USDC"},
+			roles:        []string{"400000000000000001"},
 			isSpaceAdmin: true,
 		},
 		{
-			name:        "03-guild-command-integer.json",
-			msgCount:    1,
-			dedupeID:    "discord:100000000000000002",
-			command:     "send",
-			args:        "USDC",
-			userID:      "420000000000000001",
-			handle:      "bob",
-			spaceID:     "111111111111111111",
-			threadID:    "222222222222222222",
-			isDM:        false,
-			options:     map[string]string{"amount": "50", "token": "USDC"},
-			roles:       []string{},
+			name:         "03-guild-command-integer.json",
+			msgCount:     1,
+			dedupeID:     "discord:100000000000000002",
+			command:      "send",
+			args:         "USDC",
+			userID:       "420000000000000001",
+			handle:       "bob",
+			spaceID:      "111111111111111111",
+			threadID:     "222222222222222222",
+			isDM:         false,
+			options:      map[string]string{"amount": "50", "token": "USDC"},
+			roles:        []string{},
 			isSpaceAdmin: false,
 		},
 		{
-			name:        "04-guild-command-user.json",
-			msgCount:    1,
-			dedupeID:    "discord:100000000000000003",
-			command:     "send",
-			args:        "USDC",
-			userID:      "420000000000000002",
-			handle:      "dave",
-			spaceID:     "111111111111111111",
-			threadID:    "222222222222222222",
-			isDM:        false,
-			options:     map[string]string{"amount": "25", "token": "USDC", "to": "430000000000000000"},
-			roles:       []string{"400000000000000002"},
+			name:         "04-guild-command-user.json",
+			msgCount:     1,
+			dedupeID:     "discord:100000000000000003",
+			command:      "send",
+			args:         "USDC",
+			userID:       "420000000000000002",
+			handle:       "dave",
+			spaceID:      "111111111111111111",
+			threadID:     "222222222222222222",
+			isDM:         false,
+			options:      map[string]string{"amount": "25", "token": "USDC", "to": "430000000000000000"},
+			roles:        []string{"400000000000000002"},
 			isSpaceAdmin: true,
 		},
 		{
-			name:        "05-dm-command-string.json",
-			msgCount:    1,
-			dedupeID:    "discord:100000000000000004",
-			command:     "balance",
-			args:        "",
-			userID:      "420000000000000003",
-			handle:      "eve",
-			spaceID:     "555555555555555555",
-			threadID:    "555555555555555555",
-			isDM:        true,
-			options:     map[string]string{},
-			roles:       []string{},
+			name:         "05-dm-command-string.json",
+			msgCount:     1,
+			dedupeID:     "discord:100000000000000004",
+			command:      "balance",
+			args:         "",
+			userID:       "420000000000000003",
+			handle:       "eve",
+			spaceID:      "555555555555555555",
+			threadID:     "555555555555555555",
+			isDM:         true,
+			options:      map[string]string{},
+			roles:        []string{},
 			isSpaceAdmin: false,
 		},
 		{
