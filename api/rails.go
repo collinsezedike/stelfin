@@ -14,6 +14,7 @@ import (
 
 	"github.com/stelfin/stelfin/internal/money"
 	"github.com/stelfin/stelfin/ledger"
+	"github.com/stelfin/stelfin/settlement"
 )
 
 // The limits stelfin enforces itself, above whatever the chain enforces.
@@ -162,12 +163,16 @@ func (s *Service) checkSpend(ctx context.Context, org ledger.OrgID, amount money
 // finding this out with three of them spent means building the proposal again
 // and asking everyone again.
 //
+// A muxed destination is checked as the account it belongs to, which is what
+// exists and holds the trustline; an error still names the address as given.
+//
 // It is a courtesy and not a guarantee. The destination can close its trustline
 // between this check and execution, and the network remains the authority.
 func (s *Service) preflight(ctx context.Context, destination string, amount money.Stroops) error {
 	credit, ok := s.cfg.Asset.(txnbuild.CreditAsset)
 
-	account, err := s.settle.LoadAccount(ctx, destination)
+	address := settlement.AccountOf(destination)
+	account, err := s.settle.LoadAccount(ctx, address)
 	if err != nil {
 		// By status, through the wrapping. The client's own IsNotFoundError
 		// does not look through an error that has been wrapped on the way up,
@@ -182,7 +187,7 @@ func (s *Service) preflight(ctx context.Context, destination string, amount mone
 		// The native asset needs no trustline; an existing account can hold it.
 		return nil
 	}
-	if destination == credit.Issuer {
+	if address == credit.Issuer {
 		// Paying the issuer burns the asset. Unusual, but it needs no trustline.
 		return nil
 	}
