@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -870,6 +874,107 @@ func TestSendSplitsAReplyTooLongForOneMessage(t *testing.T) {
 		// Every piece of a private reply goes to the same private chat.
 		if body.ChatID != "42" {
 			t.Errorf("call %d went to chat %q, want the member's own", i, body.ChatID)
+		}
+	}
+}
+
+
+func TestParseTelegramFixtures(t *testing.T) {
+	tr := started(t, newStubAPI(t))
+	files, err := os.ReadDir("testdata")
+	if err != nil {
+		t.Fatalf("read testdata: %v", err)
+	}
+	type expected struct {
+		msgCount int
+		command  string
+		args     string
+		userID   string
+		handle   string
+		spaceID  string
+		isDM     bool
+		threadID string
+		options  string
+	}
+	cases := map[string]expected{
+		"01-private-start.json": {
+			msgCount: 1, command: "start", args: "", userID: "42", handle: "ada",
+			spaceID: "42", isDM: true, threadID: "", options: "map[]",
+		},
+		"02-group-command-at-bot.json": {
+			msgCount: 1, command: "balance", args: "", userID: "42", handle: "ada",
+			spaceID: "-1001234567890", isDM: false, threadID: "", options: "map[]",
+		},
+		"03-command-for-another-bot.json": {
+			msgCount: 0, command: "", args: "", userID: "42", handle: "ada",
+			spaceID: "", isDM: false, threadID: "", options: "map[]",
+		},
+		"04-reply-to-bot.json": {
+			msgCount: 1, command: "", args: "hello", userID: "42", handle: "ada",
+			spaceID: "-1001234567890", isDM: false, threadID: "", options: "map[]",
+		},
+		
+        "05-forum-topic.json": { msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]" },
+		"06-text-mention-no-username.json": {
+			msgCount: 1, command: "", args: "mention ada", userID: "42", handle: "ada",
+			spaceID: "42", isDM: true, threadID: "", options: "map[user:42]",
+		},
+		"07-edited-message.json":   {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+		"08-photo-with-caption.json": {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+		"09-new-chat-members.json":  {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+		"10-my-chat-member.json":    {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+		"11-migrate-to-supergroup.json": {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+	}
+	for _, f := range files {
+		if !f.IsDir() && strings.HasSuffix(f.Name(), ".json") {
+			t.Run(f.Name(), func(t *testing.T) {
+				body, err := os.ReadFile(filepath.Join("testdata", f.Name()))
+				if err != nil {
+					t.Fatalf("read fixture: %v", err)
+				}
+				d, err := tr.Parse(body)
+				if err != nil {
+					t.Fatalf("Parse(%s): %v", f.Name(), err)
+				}
+				exp, ok := cases[f.Name()]
+				if !ok {
+					t.Fatalf("no expected output for %s", f.Name())
+				}
+				if len(d.Messages) != exp.msgCount {
+					t.Fatalf("got %d messages, want %d", len(d.Messages), exp.msgCount)
+				}
+				if exp.msgCount == 0 {
+					if d.Ack.Status != http.StatusOK {
+						t.Errorf("ack status = %d, want 200", d.Ack.Status)
+					}
+					return
+				}
+				m := d.Messages[0]
+				if m.Command != exp.command {
+					t.Errorf("Command: got %q, want %q", m.Command, exp.command)
+				}
+				if m.Args != exp.args {
+					t.Errorf("Args: got %q, want %q", m.Args, exp.args)
+				}
+				if m.Actor.UserID != exp.userID {
+					t.Errorf("Actor.UserID: got %q, want %q", m.Actor.UserID, exp.userID)
+				}
+				if m.Actor.Handle != exp.handle {
+					t.Errorf("Actor.Handle: got %q, want %q", m.Actor.Handle, exp.handle)
+				}
+				if m.Conversation.SpaceID != exp.spaceID {
+					t.Errorf("Conversation.SpaceID: got %q, want %q", m.Conversation.SpaceID, exp.spaceID)
+				}
+				if strconv.FormatBool(m.Conversation.IsDM) != strconv.FormatBool(exp.isDM) {
+					t.Errorf("Conversation.IsDM: got %v, want %v", m.Conversation.IsDM, exp.isDM)
+				}
+				if m.Conversation.ThreadID != exp.threadID {
+					t.Errorf("Conversation.ThreadID: got %q, want %q", m.Conversation.ThreadID, exp.threadID)
+				}
+				if fmt.Sprintf("%v", m.Options) != exp.options {
+					t.Errorf("Options: got %v, want %v", m.Options, exp.options)
+				}
+			})
 		}
 	}
 }
