@@ -914,7 +914,7 @@ func TestParseTelegramFixtures(t *testing.T) {
 			spaceID: "-1001234567890", isDM: false, threadID: "", options: "map[]",
 		},
 		
-        "05-forum-topic.json": { msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]" },
+        "05-forum-topic.json": { msgCount: 1, command: "start", args: "", userID: "42", handle: "ada", spaceID: "-1001234567890", isDM: false, threadID: "3000000001", options: "map[]" },
 		"06-text-mention-no-username.json": {
 			msgCount: 1, command: "", args: "mention ada", userID: "42", handle: "ada",
 			spaceID: "42", isDM: true, threadID: "", options: "map[user:42]",
